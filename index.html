@@ -311,8 +311,9 @@
             'Monterey': '#2980b9', 'Santa Cruz': '#c0392b'
         };
 
-        const dates = rawData.map(d => d.date);
-        const statewideCounts = rawData.map(d => d.statewide);
+        const toTime = (str) => { const p = str.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]); };
+        const times = rawData.map(d => toTime(d.date));
+        const statewideCounts = rawData.map((d, i) => ({ x: times[i], y: d.statewide }));
         const firstData = rawData[0];
         const lastData = rawData[rawData.length - 1];
         const change = lastData.statewide - firstData.statewide;
@@ -323,21 +324,54 @@
         document.getElementById('stat-change').textContent = change.toLocaleString();
         document.getElementById('stat-change-pct').textContent = pctChange + '%';
 
-        function formatDate(dateStr) {
-            const d = new Date(dateStr);
-            return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+        function formatDate(t) {
+            return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
         }
+
+        function formatTick(t) {
+            const d = new Date(t);
+            return d.getUTCMonth() === 0 ? String(d.getUTCFullYear())
+                : d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+        }
+
+        // Time-proportional x axis: ticks on calendar boundaries (yearly, half-yearly,
+        // quarterly or monthly depending on the visible range, so zooming stays readable).
+        const timeAxis = () => ({
+            type: 'linear',
+            // Pad to whole calendar years so both ends carry a label.
+            min: Date.UTC(new Date(times[0]).getUTCFullYear(), 0, 1),
+            max: Date.UTC(new Date(times[times.length - 1]).getUTCFullYear() + 1, 0, 1),
+            grid: { display: false },
+            afterBuildTicks: (axis) => {
+                const months = (axis.max - axis.min) / (30.44 * 864e5);
+                const wide = window.innerWidth > 700;
+                const step = months > (wide ? 84 : 30) ? 12 : months > (wide ? 24 : 15) ? 6 : months > 6 ? 3 : 1;
+                const start = new Date(axis.min);
+                let y = start.getUTCFullYear(), m = start.getUTCMonth();
+                if (start.getUTCDate() > 1 || start.getUTCHours() > 0) m += 1;
+                m = Math.ceil(m / step) * step;
+                const ticks = [];
+                while (true) {
+                    const t = Date.UTC(y + Math.floor(m / 12), m % 12, 1);
+                    if (t > axis.max) break;
+                    if (t >= axis.min) ticks.push({ value: t });
+                    m += step;
+                }
+                axis.ticks = ticks;
+            },
+            ticks: { autoSkip: false, maxRotation: 0, callback: (val) => formatTick(val) }
+        });
 
         const zoomOptions = {
             zoom: { wheel: { enabled: true }, pinch: { enabled: true }, drag: { enabled: true }, mode: 'x' },
-            pan: { enabled: true, mode: 'x' }
+            pan: { enabled: true, mode: 'x' },
+            limits: { x: { min: 'original', max: 'original' } }
         };
 
         const stateCtx = document.getElementById('stateChart').getContext('2d');
         const stateChart = new Chart(stateCtx, {
             type: 'line',
             data: {
-                labels: dates,
                 datasets: [{
                     label: 'Independent Farms',
                     data: statewideCounts,
@@ -358,13 +392,13 @@
                     zoom: zoomOptions,
                     tooltip: {
                         callbacks: {
-                            title: (items) => formatDate(items[0].label),
+                            title: (items) => formatDate(items[0].parsed.x),
                             label: (item) => item.parsed.y.toLocaleString() + ' farms'
                         }
                     }
                 },
                 scales: {
-                    x: { ticks: { maxTicksLimit: 10, callback: function(val) { return formatDate(this.getLabelForValue(val)); } }, grid: { display: false } },
+                    x: timeAxis(),
                     y: { beginAtZero: false, ticks: { callback: (val) => val.toLocaleString() } }
                 }
             }
@@ -372,7 +406,7 @@
 
         const top5Datasets = top5Counties.map(county => ({
             label: county,
-            data: rawData.map(d => d.counties[county]),
+            data: rawData.map((d, i) => ({ x: times[i], y: d.counties[county] })),
             borderColor: countyColors[county],
             backgroundColor: 'transparent',
             tension: 0.3,
@@ -384,7 +418,7 @@
         const topCountyCtx = document.getElementById('topCountyChart').getContext('2d');
         const topCountyChart = new Chart(topCountyCtx, {
             type: 'line',
-            data: { labels: dates, datasets: top5Datasets },
+            data: { datasets: top5Datasets },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -394,13 +428,13 @@
                     zoom: zoomOptions,
                     tooltip: {
                         callbacks: {
-                            title: (items) => formatDate(items[0].label),
+                            title: (items) => formatDate(items[0].parsed.x),
                             label: (item) => item.dataset.label + ': ' + item.parsed.y.toLocaleString()
                         }
                     }
                 },
                 scales: {
-                    x: { ticks: { maxTicksLimit: 10, callback: function(val) { return formatDate(this.getLabelForValue(val)); } }, grid: { display: false } },
+                    x: timeAxis(),
                     y: { beginAtZero: false, ticks: { callback: (val) => val.toLocaleString() } }
                 }
             }
@@ -408,7 +442,7 @@
 
         const otherDatasets = otherCounties.map(county => ({
             label: county,
-            data: rawData.map(d => d.counties[county]),
+            data: rawData.map((d, i) => ({ x: times[i], y: d.counties[county] })),
             borderColor: countyColors[county],
             backgroundColor: 'transparent',
             tension: 0.3,
@@ -420,7 +454,7 @@
         const otherCountyCtx = document.getElementById('otherCountyChart').getContext('2d');
         const otherCountyChart = new Chart(otherCountyCtx, {
             type: 'line',
-            data: { labels: dates, datasets: otherDatasets },
+            data: { datasets: otherDatasets },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -430,13 +464,13 @@
                     zoom: zoomOptions,
                     tooltip: {
                         callbacks: {
-                            title: (items) => formatDate(items[0].label),
+                            title: (items) => formatDate(items[0].parsed.x),
                             label: (item) => item.dataset.label + ': ' + item.parsed.y.toLocaleString()
                         }
                     }
                 },
                 scales: {
-                    x: { ticks: { maxTicksLimit: 10, callback: function(val) { return formatDate(this.getLabelForValue(val)); } }, grid: { display: false } },
+                    x: timeAxis(),
                     y: { beginAtZero: false, ticks: { callback: (val) => val.toLocaleString() } }
                 }
             }
