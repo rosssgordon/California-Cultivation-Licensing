@@ -329,34 +329,32 @@
         }
 
         function formatTick(t) {
-            const d = new Date(t);
-            return d.getUTCMonth() === 0 ? String(d.getUTCFullYear())
-                : d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+            return new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
         }
 
-        // Time-proportional x axis: ticks on calendar boundaries (yearly, half-yearly,
-        // quarterly or monthly depending on the visible range, so zooming stays readable).
+        // Time-proportional x axis. The axis runs exactly from the first to the last
+        // data point (or the zoomed range); both ends are labelled with month + year,
+        // with calendar ticks in between (yearly, or finer when zoomed in).
         const timeAxis = () => ({
             type: 'linear',
-            // Pad to whole calendar years so both ends carry a label.
-            min: Date.UTC(new Date(times[0]).getUTCFullYear(), 0, 1),
-            max: Date.UTC(new Date(times[times.length - 1]).getUTCFullYear() + 1, 0, 1),
+            min: times[0],
+            max: times[times.length - 1],
             grid: { display: false },
             afterBuildTicks: (axis) => {
-                const months = (axis.max - axis.min) / (30.44 * 864e5);
-                const wide = window.innerWidth > 700;
-                const step = months > (wide ? 84 : 30) ? 12 : months > (wide ? 24 : 15) ? 6 : months > 6 ? 3 : 1;
-                const start = new Date(axis.min);
-                let y = start.getUTCFullYear(), m = start.getUTCMonth();
-                if (start.getUTCDate() > 1 || start.getUTCHours() > 0) m += 1;
-                m = Math.ceil(m / step) * step;
-                const ticks = [];
-                while (true) {
-                    const t = Date.UTC(y + Math.floor(m / 12), m % 12, 1);
-                    if (t > axis.max) break;
-                    if (t >= axis.min) ticks.push({ value: t });
+                const min = axis.min, max = axis.max, range = max - min;
+                const months = range / (30.44 * 864e5);
+                const step = months > 24 ? 12 : months > 12 ? 6 : months > 5 ? 3 : 1;
+                const gap = range * 0.09;               // keep inner ticks clear of the end labels
+                const ticks = [{ value: min }];
+                const start = new Date(min);
+                let y = start.getUTCFullYear(), m = Math.ceil((start.getUTCMonth() + 1) / step) * step;
+                for (;;) {
+                    const t = Date.UTC(y, m, 1);
+                    if (t >= max - gap) break;
+                    if (t > min + gap) ticks.push({ value: t });
                     m += step;
                 }
+                ticks.push({ value: max });
                 axis.ticks = ticks;
             },
             ticks: { autoSkip: false, maxRotation: 0, callback: (val) => formatTick(val) }
